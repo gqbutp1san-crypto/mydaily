@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp, BookOpen, CalendarDays, ChevronDown, Cloud, CloudRain, CloudSnow, Dumbbell, HeartPulse, House, Mic, Moon, MoonStar, Mountain, NotebookPen, PenLine, Plus, RotateCcw, Search, Sparkles, Square, Sun, Sunrise, Sunset, Users, Wallet, X } from "lucide-react";
+import { ArrowUp, BookOpen, CalendarDays, ChevronDown, Menu, Cloud, CloudRain, CloudSnow, Dumbbell, HeartPulse, House, Mic, Moon, MoonStar, Mountain, NotebookPen, PenLine, Plus, RotateCcw, Search, Sparkles, Square, Sun, Sunrise, Sunset, Users, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import LiveFeed from "./LiveFeed";
 import DayDial from "./DayDial";
@@ -552,6 +552,7 @@ export default function Planner() {
   };
   useEffect(() => startLinks(), []);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   // The notes column on wide screens can be hidden; the choice is remembered.
   const [notesShown, setNotesShown] = useState(true);
@@ -713,7 +714,7 @@ export default function Planner() {
         <div className="mx-auto max-w-[1180px] px-3 pt-3 sm:px-6 sm:pt-4">
           {view === "today" && <Today s={s} now={now} onCloseDay={() => setCloseOpen(true)} go={setView} />}
           {view === "calendar" && <CalendarPage />}
-          {view === "gym" && <GymPage />}
+          {view === "gym" && <GymPage onOpenNotes={() => setNotesOpen(true)} />}
           {view === "plans" && <PlansPage />}
           {view === "health" && <HealthPage />}
           {view === "money" && <MoneyPage />}
@@ -728,7 +729,7 @@ export default function Planner() {
 
       {/* Notes: a column on wide screens (can be hidden), a drawer below that */}
       <AnimatePresence initial={false}>
-        {notesShown && (
+        {notesShown && view !== "gym" && (
           <motion.aside
             key="notes"
             initial={{ width: 0, opacity: 0 }}
@@ -748,13 +749,13 @@ export default function Planner() {
 
       <button
         onClick={() => (window.matchMedia("(min-width: 1280px)").matches ? showNotes(true) : setNotesOpen(true))}
-        className={`dl-btn dl-btn-ai fixed right-4 bottom-20 z-10 h-12 rounded-full px-5 shadow-lg md:bottom-6 ${notesShown ? "xl:hidden" : ""}`}
+        className={`dl-btn dl-btn-ai fixed right-4 bottom-20 z-10 h-12 rounded-full px-5 shadow-lg md:bottom-6 ${view === "gym" ? "hidden" : notesShown ? "xl:hidden" : ""}`}
       >
         <NotebookPen className="h-4 w-4" /> Notes
       </button>
 
       {notesOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/30 p-2 sm:p-3 xl:hidden" onClick={() => setNotesOpen(false)}>
+        <div className={`fixed inset-0 z-50 flex justify-end bg-black/30 p-2 sm:p-3 ${view === "gym" ? "" : "xl:hidden"}`} onClick={() => setNotesOpen(false)}>
           <div className="dl-in relative flex h-full w-full max-w-[420px] overflow-hidden rounded-[26px] bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => setNotesOpen(false)} aria-label="Close notes" className="absolute top-3.5 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full hover:bg-black/5">
               <X className="h-4 w-4" />
@@ -766,15 +767,48 @@ export default function Planner() {
 
       <WeeklyReview />
       <QuickCapture />
-      <button onClick={quickAdd} aria-label="Quick add" className="fixed right-4 bottom-[136px] z-10 flex h-12 w-12 items-center justify-center rounded-full text-white shadow-lg md:hidden" style={{ background: "var(--dl-primary)" }}>
+      <button onClick={quickAdd} aria-label="Quick add" className={`fixed right-4 bottom-[136px] z-10 h-12 w-12 items-center justify-center rounded-full text-white shadow-lg md:hidden ${view === "gym" ? "hidden" : "flex"}`} style={{ background: "var(--dl-primary)" }}>
         <Plus className="h-5 w-5" strokeWidth={2.5} />
       </button>
       <CommandBar open={cmdOpen} setOpen={setCmdOpen} commands={commands} />
       <CloseDay open={closeOpen} onClose={() => setCloseOpen(false)} name={s.name} startMin={minutes} blocks={s.blocks} stats={stats} />
 
-      {/* Bottom bar on phones */}
-      <nav className="fixed inset-x-0 bottom-0 z-10 flex border-t bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" style={{ borderColor: "var(--dl-line)" }}>
-        {NAV.map(({ id, label, Icon }) => {
+      {/* Bottom bar on phones: four main items plus More */}
+      {moreOpen && (
+        <div className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setMoreOpen(false)}>
+          <div className="absolute inset-x-2 bottom-[72px] rounded-[22px] bg-[var(--dl-surface)] p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="grid grid-cols-3 gap-1">
+              {NAV.slice(4).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => {
+                    setView(id);
+                    setMoreOpen(false);
+                  }}
+                  className="flex min-h-14 flex-col items-center justify-center gap-1 rounded-[16px] text-[11px] font-semibold"
+                  style={{ color: view === id ? "var(--dl-primary)" : "var(--dl-ink-2)", background: view === id ? "var(--dl-primary-soft)" : undefined }}
+                >
+                  <Icon className="h-5 w-5" />
+                  {label}
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  setView("account");
+                  setMoreOpen(false);
+                }}
+                className="flex min-h-14 flex-col items-center justify-center gap-1 rounded-[16px] text-[11px] font-semibold"
+                style={{ color: view === "account" ? "var(--dl-primary)" : "var(--dl-ink-2)", background: view === "account" ? "var(--dl-primary-soft)" : undefined }}
+              >
+                <Users className="h-5 w-5" />
+                Account
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" style={{ borderColor: "var(--dl-line)" }}>
+        {NAV.slice(0, 4).map(({ id, label, Icon }) => {
           const on = view === id;
           return (
             <button key={id} onClick={() => setView(id)} className="flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[9px] font-semibold tracking-tight" style={{ color: on ? "var(--dl-primary)" : "var(--dl-ink-3)" }}>
@@ -783,6 +817,10 @@ export default function Planner() {
             </button>
           );
         })}
+        <button onClick={() => setMoreOpen((v) => !v)} aria-expanded={moreOpen} aria-label="More pages" className="flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[9px] font-semibold tracking-tight" style={{ color: moreOpen || NAV.slice(4).some((n) => n.id === view) ? "var(--dl-primary)" : "var(--dl-ink-3)" }}>
+          <Menu className="h-5 w-5" />
+          More
+        </button>
       </nav>
     </div>
   );

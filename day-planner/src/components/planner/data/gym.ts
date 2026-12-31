@@ -43,10 +43,28 @@ export interface ExercisePlan {
   rest: number; // seconds between sets
 }
 
+export type SetType = "warmup" | "normal" | "drop" | "failure";
+
+export const SET_TYPE_LABEL: Record<SetType, string> = {
+  warmup: "Warmup",
+  normal: "Normal",
+  drop: "Drop",
+  failure: "Failure",
+};
+
 /** What one set actually was: reps done (or seconds for timed moves) and the weight used. */
 export interface SetResult {
   reps: number;
   weight: number; // kg, 0 = bodyweight
+  type?: SetType; // missing = "normal" (old data)
+  done?: boolean; // missing = true for saved results (old data)
+}
+
+/** Today's workout table: every row, including sets not done yet. */
+export interface ActiveWorkout {
+  date: string; // YYYY-MM-DD
+  sets: Record<string, SetResult[]>; // per exercise id
+  startedAt?: number | null; // epoch ms of the first action today; null = not started
 }
 
 /** One finished exercise in a saved workout. */
@@ -69,6 +87,8 @@ export interface GymState {
   results: Record<string, MoveResult[]>; // per exercise id, oldest first; the last entry is "last time"
   sessions: GymSession[]; // saved workouts, oldest first
   log: WorkoutLog[];
+  active?: ActiveWorkout; // working sets for today; missing on old data and rebuilt on read
+  supersets?: Record<string, string>; // exercise id -> next exercise id in the same superset
 }
 
 const BASE_MOVES: Move[] = [
@@ -428,7 +448,90 @@ export function deleteResult(s: GymState, id: string, index: number): GymState {
   return { ...s, results: { ...s.results, [id]: list.filter((_, j) => j !== index) } };
 }
 
-/** The last saved workout, if any (old data without sessions gives undefined). */
+export const setTypeOf = (r: SetResult): SetType => r.type ?? "normal";
+export const isSetDone = (r: SetResult) => r.done !== false;
+
+const blankRows = (p: ExercisePlan): SetResult[] =>
+  Array.from({ length: p.sets }, () => ({ reps: p.reps, weight: p.weight, type: "normal", done: false }));
+
+/**
+ * Today's per-set table. Old data has no `active` field: it is built from the
+ * plan and from today's saved results, which count as done normal sets.
+ */
+export function activeWorkout(s: GymState): ActiveWorkout {
+  const today = todayISO();
+  const prev = s.active?.date === today ? (s.active.sets ?? {}) : {};
+  const sets: Record<string, SetResult[]> = {};
+  for (const id of s.flow) {
+    const stored = prev[id];
+    if (stored) {
+      sets[id] = stored;
+      continue;
+    }
+    const rows = blankRows(planOf(s, id));
+    const saved = (s.results?.[id] ?? []).filter((r) => r.date === today).flatMap((r) => r.sets);
+    saved.forEach((r, i) => {
+      const set: SetResult = { ...r, type: setTypeOf(r), done: true };
+      if (i < rows.length) rows[i] = { ...rows[i], ...set };
+      else rows.push(set);
+    });
+    sets[id] = rows;
+  }
+  return { date: today, sets, startedAt: s.active?.date === today ? (s.active.startedAt ?? null) : null };
+}
+
+/** Save the active table and mirror its done sets into today's results (history and charts). */
+export function saveActive(s: GymState, active: ActiveWorkout): GymState {
+  const results = { ...s.results };
+  for (const [id, rows] of Object.entries(active.sets)) {
+    const list = results[id] ?? [];
+    const at = list.findIndex((r) => r.date === active.date);
+    const doneSets: SetResult[] = rows.filter(isSetDone).map((r) => ({
+      reps: r.reps,
+      weight: r.weight,
+      ...(r.type && r.type !== "normal" ? { type: r.type } : {}),
+    }));
+    let next = list;
+    if (at >= 0) {
+      next = doneSets.length ? list.map((r, i) => (i === at ? { date: active.date, sets: doneSets } : r)) : list.filter((_, i) => i !== at);
+    } else if (doneSets.length) {
+      next = [...list, { date: active.date, sets: doneSets }];
+    }
+    if (next.length) results[id] = next;
+    else delete results[id];
+  }
+  return { ...s, active, results };
+}
+
+/** Superset links that are still valid: neighbours in the flow, one partner per exercise. */
+export function pruneSupersets(pairs: GymState["supersets"], flow: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!pairs) return out;
+  const used = new Set<string>();
+  for (let i = 0; i < flow.length - 1; i++) {
+    const a = flow[i];
+    const b = flow[i + 1];
+    if (pairs[a] === b && !used.has(a) && !used.has(b)) {
+      out[a] = b;
+      used.add(a);
+      used.add(b);
+    }
+  }
+  return out;
+}
+
+/** Change the exercise order without losing today's timer or the sets of exercises that stay. */
+export function updateFlow(s: GymState, flow: string[]): GymState {
+  if (flow.length === 0) return s;
+  const today = todayISO();
+  const active =
+    s.active?.date === today
+      ? { ...s.active, sets: Object.fromEntries(Object.entries(s.active.sets ?? {}).filter(([id]) => flow.includes(id))) }
+      : s.active;
+  const supersets = pruneSupersets(s.supersets, flow);
+  return { ...s, flow, active, supersets: Object.keys(supersets).length ? supersets : undefined };
+}
+
 export function applyProgression(s: GymState): GymState {
   const plans = { ...s.plans };
   let changed = false;
@@ -447,6 +550,7 @@ export function applyProgression(s: GymState): GymState {
   return { ...next, minutes: workoutMinutes(next) };
 }
 
+/** The last saved workout, if any (old data without sessions gives undefined). */
 export const lastSession = (s: GymState): GymSession | undefined => {
   const list = s.sessions;
   return list?.length ? list[list.length - 1] : undefined;
@@ -455,11 +559,12 @@ export const lastSession = (s: GymState): GymSession | undefined => {
 export const gymSummary = (s: GymState) => {
   const from = dayOffset(-6);
   const volume = volumeBetween(s, dayOffset(-5), todayISO());
+  const log = s.log ?? [];
   return {
-    weekMinutes: s.log.filter((l) => l.date > from).reduce((n, l) => n + l.min, 0),
+    weekMinutes: log.filter((l) => l.date > from).reduce((n, l) => n + l.min, 0),
     weekSets: volume.sets,
     weekKg: volume.kg,
-    minutesOn: (date: string) => minutesOn(s.log, date),
+    minutesOn: (date: string) => minutesOn(log, date),
   };
 };
 
